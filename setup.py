@@ -1,5 +1,7 @@
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
 
 from setuptools import Extension, setup
@@ -31,6 +33,61 @@ if (
     print("Hint:", file=sys.stderr)
     print("  git submodule update --init", file=sys.stderr)
     sys.exit(2)
+
+
+def _generate_sources_from_git_checkout() -> None:
+    """Run the codegen steps the release process normally bakes into the sdist.
+
+    Released sdists ship pre-generated `.c`/llhttp build files (produced by
+    `make cythonize` / `make generate-llhttp`), so pip never needs to build
+    them. A plain git checkout has neither (both are gitignored), so a source
+    build has to generate them here instead.
+    """
+    find_header_c = HERE / "aiohttp/_find_header.c"
+    if not find_header_c.exists():
+        subprocess.run(
+            [sys.executable, str(HERE / "tools/gen.py")], cwd=HERE, check=True
+        )
+
+    from Cython.Build import cythonize
+
+    pyx_sources = [
+        "aiohttp/_http_parser.pyx",
+        "aiohttp/_http_writer.pyx",
+        "aiohttp/_websocket/mask.pyx",
+    ]
+    to_cythonize = [
+        src for src in pyx_sources if not (HERE / src).with_suffix(".c").exists()
+    ]
+    reader_c = HERE / "aiohttp/_websocket/reader_c.c"
+    if not reader_c.exists():
+        to_cythonize.append("aiohttp/_websocket/reader_c.py")
+    if to_cythonize:
+        cythonize(
+            to_cythonize,
+            language_level=3,
+            include_path=["aiohttp"],
+            compiler_directives={"freethreading_compatible": True},
+        )
+
+    llhttp_header = HERE / "vendor/llhttp/build/llhttp.h"
+    if not USE_SYSTEM_DEPS and not llhttp_header.exists():
+        if not (shutil.which("node") and shutil.which("npm")):
+            print(
+                "Building aiohttp from a git checkout needs Node.js/npm to "
+                "generate vendor/llhttp/build (see vendor/llhttp's package.json).",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        llhttp_dir = HERE / "vendor/llhttp"
+        subprocess.run(["npm", "ci"], cwd=llhttp_dir, check=True)
+        subprocess.run(
+            ["node", "--import", "tsx", "bin/generate.ts"], cwd=llhttp_dir, check=True
+        )
+
+
+if not NO_EXTENSIONS and IS_GIT_REPO:
+    _generate_sources_from_git_checkout()
 
 
 # NOTE: makefile cythonizes all Cython modules

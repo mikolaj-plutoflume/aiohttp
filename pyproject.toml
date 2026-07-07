@@ -6,6 +6,11 @@ requires = [
     # Don't bump too early to give distributors time to update
     # their setuptools version.
     "setuptools >= 67.0",
+    # Needed by setup.py to generate aiohttp/*.c and aiohttp/_find_header.c
+    # (via tools/gen.py) when building from a git checkout instead of a
+    # released sdist.
+    "Cython >= 3.2.5",
+    "multidict >=4.5, < 7.0",
 ]
 build-backend = "setuptools.build_meta"
 
